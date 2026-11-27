@@ -1,0 +1,23 @@
+name: Build and test Windows release
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and core checks
+        shell: powershell
+        run: ./test.ps1
+      - name: Package clean archives
+        shell: powershell
+        run: ./package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScreenReplay-1.1.0
+          path: dist/*
+          if-no-files-found: error

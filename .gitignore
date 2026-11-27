@@ -1,0 +1,16 @@
+.build/
+dist/
+test-data/
+data/
+engine/
+recordings/
+*.mp4
+*.mkv
+*.log
+*.zip
+*.download
+connection.json
+settings.json
+.vs/
+*.user
+*.suo

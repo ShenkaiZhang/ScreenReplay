@@ -1,0 +1,21 @@
+屏幕回放 ScreenReplay 1.1.0
+
+1. 完整解压本压缩包，双击 ScreenReplay.exe。
+2. 首次启动联网下载并校验官方 OBS（约236MB）。发布包本身不包含OBS。
+3. 等待“准备就绪”，确认显示器、麦克风和保存位置，点击“启动即时回放”。
+4. 按 Ctrl+Alt+F10 保存最近一段；默认最多20分钟，1080p/30帧/6Mbps。
+
+系统：Windows 10 22H2 / 11 x64、.NET Framework 4.8、Visual C++ v14 x64运行库。
+缺少运行库时，安装微软官方版本：https://aka.ms/vc14/vc_redist.x64.exe
+
+首次下载完成后可以离线录制。无需提前安装OBS，也不会修改现有OBS。
+设置和引擎：%LOCALAPPDATA%\ScreenReplayCommunity
+默认录像：Windows“视频”文件夹中的ScreenReplay目录，可在界面更改。
+
+关闭窗口只会收起到托盘；完全关闭请使用“退出”。
+OBS退出后点“重新连接 / 启动 OBS”恢复；未保存缓存无法恢复。
+开机自启和启动后自动回放默认关闭，可在面板自行勾选并保存偏好。
+如需换画质、编码或保存位置，先停止回放及持续录像。
+CPU兼容编码支持没有可用NVIDIA硬件编码的电脑，但CPU占用可能较高。
+
+完整说明请打开 README.md；常见问题见 docs/TROUBLESHOOTING.md。
