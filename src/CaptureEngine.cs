@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -43,6 +43,9 @@ public sealed class CaptureEngine : IDisposable {
     int port;
     string password;
     readonly SemaphoreSlim initializeLock=new SemaphoreSlim(1,1);
+    readonly SemaphoreSlim audioLock=new SemaphoreSlim(1,1);
+    bool audioConfigured;
+    string audioSignature;
     public int EngineProcessId {get{return process!=null&&!process.HasExited?process.Id:0;}}
     const string Scene="ScreenReplay", Display="整屏画面", MicName="麦克风";
     readonly bool hasNvidia=EncodingProfile.HasNvidia();
@@ -74,6 +77,7 @@ public sealed class CaptureEngine : IDisposable {
             }
         }
         if(!Client.Connected) {
+            audioConfigured=false;audioSignature=null;
             encoderId=DesiredEncoder;
             var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();port=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
             byte[] secret=new byte[32];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(secret);password=Convert.ToBase64String(secret);
@@ -101,12 +105,11 @@ public sealed class CaptureEngine : IDisposable {
         var scenesReply=await Client.Call("GetSceneList");if(!Json.List(scenesReply["scenes"]).Any(x=>Json.Str(Json.Map(x),"sceneName")==Scene))await Client.Call("CreateScene",Json.Obj("sceneName",Scene));
         await Client.Call("SetCurrentProgramScene",Json.Obj("sceneName",Scene));
         await EnsureInput(Display,"monitor_capture",Json.Obj("method",2,"capture_cursor",true,"force_sdr",true));
-        await EnsureInput(MicName,"wasapi_input_capture",Json.Obj("device_id","default"));
-        Monitors=await Choices(Display,"monitor_id");Monitors=Monitors.Where(x=>x.Value!="DUMMY").ToList();Microphones=await Choices(MicName,"device_id");
+        Monitors=await Choices(Display,"monitor_id");Monitors=Monitors.Where(x=>x.Value!="DUMMY").ToList();Microphones=AudioRouting.Microphones();
         if(Monitors.Count==0)throw new IOException("未检测到可录制的显示器");
         if(!Monitors.Any(x=>x.Value==Options.Monitor))Options.Monitor=Monitors[0].Value;
-        if(!Microphones.Any(x=>x.Value==Options.Mic))Options.Mic="default";
-        if(!ReplayActive&&!RecordActive)await Configure();
+        if(!Microphones.Any(x=>x.Value==Options.Mic))Microphones.Add(new Choice("已选麦克风（暂不可用）",Options.Mic));
+        if(!ReplayActive&&!RecordActive)await Configure();else await ConfigureAudio();
         Say("录制引擎已就绪；选择整屏捕获，切换应用不会切换录制源。");
     }
     void WriteProfile() {
@@ -145,22 +148,30 @@ public sealed class CaptureEngine : IDisposable {
         int ow=Math.Max(2,(int)(w*ratio)/2*2),oh=Math.Max(2,(int)(h*ratio)/2*2);
         await Client.Call("SetVideoSettings",Json.Obj("baseWidth",ow,"baseHeight",oh,"outputWidth",ow,"outputHeight",oh,"fpsNumerator",Options.Fps,"fpsDenominator",1));
         await Client.Call("SetSceneItemTransform",Json.Obj("sceneName",Scene,"sceneItemId",id,"sceneItemTransform",Json.Obj("positionX",0,"positionY",0,"scaleX",ow/(double)w,"scaleY",oh/(double)h,"rotation",0,"alignment",5,"boundsType","OBS_BOUNDS_NONE")));
-        await Client.Call("SetInputSettings",Json.Obj("inputName",MicName,"inputSettings",Json.Obj("device_id",Options.Mic,"use_device_timing",false),"overlay",true));
-        await Client.Call("SetInputMute",Json.Obj("inputName",MicName,"inputMuted",!Options.Microphone));await Client.Call("SetInputVolume",Json.Obj("inputName",MicName,"inputVolumeMul",Options.MicVolume));
-        await EnsureInput("电脑声音设备","wasapi_output_capture",Json.Obj("device_id","default"));
-        var outputs=await Choices("电脑声音设备","device_id");var actual=outputs.Where(x=>x.Value!="default").ToList();
-        if(actual.Count==0)actual.Add(new Choice("默认播放设备","default"));
-        var inputList=await Client.Call("GetInputList");foreach(var obj in Json.List(inputList["inputs"])) {string n=Json.Str(Json.Map(obj),"inputName");if(n.StartsWith("电脑声音"))await Client.Call("SetInputMute",Json.Obj("inputName",n,"inputMuted",true));}
-        for(int i=0;i<actual.Count;i++) {string n="电脑声音 "+(i+1);await EnsureInput(n,"wasapi_output_capture",Json.Obj("device_id",actual[i].Value,"use_device_timing",false));await Client.Call("SetInputSettings",Json.Obj("inputName",n,"inputSettings",Json.Obj("device_id",actual[i].Value),"overlay",true));await Client.Call("SetInputMute",Json.Obj("inputName",n,"inputMuted",!Options.Desktop));await Client.Call("SetInputVolume",Json.Obj("inputName",n,"inputVolumeMul",Options.DesktopVolume));}
+        await ConfigureAudio();
         var parameters=new Dictionary<string,string>{{"RecRB","true"},{"RecRBTime",(Options.Minutes*60).ToString()},{"RecRBSize","4096"},{"FilePath",Options.Folder},{"VBitrate",Options.Bitrate.ToString()},{"RecFormat2","fragmented_mp4"},{"RecQuality","Stream"}};
         foreach(var p in parameters)await Client.Call("SetProfileParameter",Json.Obj("parameterCategory","SimpleOutput","parameterName",p.Key,"parameterValue",p.Value));
         var advanced=new Dictionary<string,string>{{"RecRB","true"},{"RecRBTime",(Options.Minutes*60).ToString()},{"RecRBSize","4096"},{"RecFilePath",Options.Folder},{"RecFormat2","fragmented_mp4"},{"Track1Bitrate","192"}};
         foreach(var p in advanced)await Client.Call("SetProfileParameter",Json.Obj("parameterCategory","AdvOut","parameterName",p.Key,"parameterValue",p.Value));
         WriteEncoderSettings();
         // The controller owns the global save shortcut so it can be changed without restarting capture.
-        SaveSettings();Say("设置已应用：整屏输出 "+ow+"×"+oh+"，"+Options.Fps+" 帧，"+(Options.Bitrate/1000)+" Mbps；"+(Options.LowResource?"低占用编码；":"")+"电脑声音覆盖 "+actual.Count+" 个播放设备。");
+        SaveSettings();Say("设置已应用：整屏输出 "+ow+"×"+oh+"，"+Options.Fps+" 帧，"+(Options.Bitrate/1000)+" Mbps；"+(Options.LowResource?"低占用编码；":"")+"电脑声音跟随当前播放设备，麦克风按所选输入录制。");
     }
-    public async Task RefreshStatus() {var r=await Client.Call("GetReplayBufferStatus");ReplayActive=Json.Bool(r,"outputActive");var f=await Client.Call("GetRecordStatus");RecordActive=Json.Bool(f,"outputActive");}
+    async Task ConfigureAudio(){audioConfigured=true;audioSignature=null;await RefreshAudioRouting();}
+    async Task RefreshAudioRouting(){
+        if(!audioConfigured)return;
+        await audioLock.WaitAsync();
+        try {
+            var plan=AudioRouting.Plan(Options,Options.Desktop?AudioRouting.DefaultDevice(false):null,
+                Options.Microphone&&Options.Mic=="default"?AudioRouting.DefaultDevice(true):null,
+                AudioRouting.Microphones().Select(x=>x.Value));
+            string signature=Json.Encode(plan);
+            if(signature==audioSignature)return;
+            await AudioRouting.Apply((kind,data)=>Client.Call(kind,data),plan);
+            audioSignature=signature;
+        }finally{audioLock.Release();}
+    }
+    public async Task RefreshStatus() {var r=await Client.Call("GetReplayBufferStatus");ReplayActive=Json.Bool(r,"outputActive");var f=await Client.Call("GetRecordStatus");RecordActive=Json.Bool(f,"outputActive");await RefreshAudioRouting();}
     async Task StartOutput(string request){IOException failure;try{await Client.Call(request);return;}catch(IOException ex){failure=ex;}if(!Client.Connected||Options.Encoder!="auto"||encoderId=="obs_x264")throw failure;await RefreshStatus();if(ReplayActive||RecordActive)throw failure;Say("硬件编码启动失败，正在切换至 CPU 兼容编码…");await Shutdown();softwareFallback=true;encoderId=DesiredEncoder;await Initialize();await Client.Call(request);}
     public async Task StartReplay() {await RefreshStatus();if(ReplayActive)return;await StartOutput("StartReplayBuffer");for(int i=0;i<150;i++){await Task.Delay(100);var status=await Client.Call("GetReplayBufferStatus");if(Json.Bool(status,"outputActive")){ReplayStarted=DateTime.UtcNow;ReplayActive=true;Say("即时回放已启动（"+EncoderLabel+"）。");return;}}throw new TimeoutException("即时回放尚未完成启动，请检查录制引擎日志。");}
     public async Task StopReplay() {await Client.Call("StopReplayBuffer");for(int i=0;i<100;i++){await Task.Delay(100);var status=await Client.Call("GetReplayBufferStatus");if(!Json.Bool(status,"outputActive")){ReplayActive=false;Say("即时回放已停止，已保存的录像保持不变。");return;}}throw new TimeoutException("回放引擎尚未完成停止，请等待后重试。");}

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -130,7 +130,7 @@ public class MainForm : Form {
         LabelAt("画面",32,396,100);Combo(fps,145,391,130);fps.Items.AddRange(new object[]{"30 帧 / 秒","60 帧 / 秒"});Combo(quality,287,391,238);quality.Items.AddRange(new object[]{"省内存 · 6 Mbps","标准 · 8 Mbps","清晰 · 12 Mbps","高画质 · 20 Mbps"});
         lowResource.Text="低占用 1080p";lowResource.SetBounds(557,390,150,32);Controls.Add(lowResource);Combo(encoder,710,391,175);encoder.Items.AddRange(new object[]{"自动选择编码","NVIDIA NVENC","CPU 兼容编码"});
         LabelAt("保存位置",32,441,100);folder.SetBounds(145,437,620,30);Controls.Add(folder);var browse=new Button();StyleButton(browse,"选择…",780,434,105);browse.Height=34;browse.Click+=(s,e)=>{using(var dialog=new FolderBrowserDialog{SelectedPath=folder.Text,Description="选择录像保存文件夹"})if(dialog.ShowDialog()==DialogResult.OK)folder.Text=dialog.SelectedPath;};
-        desktopOn.Text="电脑声音（所有播放设备）";desktopOn.SetBounds(32,488,280,28);Controls.Add(desktopOn);desktopMeter.SetBounds(36,526,245,9);Controls.Add(desktopMeter);desktopVolume.Minimum=0;desktopVolume.Maximum=150;desktopVolume.TickFrequency=25;desktopVolume.SetBounds(290,489,150,48);Controls.Add(desktopVolume);
+        desktopOn.Text="电脑声音（当前播放设备）";desktopOn.SetBounds(32,488,280,28);Controls.Add(desktopOn);desktopMeter.SetBounds(36,526,245,9);Controls.Add(desktopMeter);desktopVolume.Minimum=0;desktopVolume.Maximum=150;desktopVolume.TickFrequency=25;desktopVolume.SetBounds(290,489,150,48);Controls.Add(desktopVolume);
         micOn.Text="麦克风";micOn.SetBounds(475,488,120,28);Controls.Add(micOn);Combo(mic,592,483,292);micMeter.SetBounds(478,526,245,9);Controls.Add(micMeter);micVolume.Minimum=0;micVolume.Maximum=150;micVolume.TickFrequency=25;micVolume.SetBounds(734,516,150,42);Controls.Add(micVolume);
         LabelAt("保存快捷键",32,568,110);shortcutBox.ReadOnly=true;shortcutBox.SetBounds(145,562,285,32);Controls.Add(shortcutBox);
         shortcutBox.KeyDown+=(s,e)=>{e.SuppressKeyPress=true;e.Handled=true;if(e.KeyCode==Keys.ControlKey||e.KeyCode==Keys.Menu||e.KeyCode==Keys.ShiftKey)return;var candidate=new SaveShortcut((uint)e.KeyCode,(uint)((e.Alt?1:0)|(e.Control?2:0)|(e.Shift?4:0)));try{candidate.Validate();pendingShortcut=candidate;shortcutBox.Text=candidate.ToString();notice.Text="点击“保存偏好”后生效。";}catch(Exception ex){notice.Text=ex.Message;}};

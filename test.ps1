@@ -7,3 +7,8 @@ $target = Join-Path $OutputDirectory 'CoreTests.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
 & $target
 if ($LASTEXITCODE -ne 0) { throw 'Core tests failed' }
+$audioTarget = Join-Path $OutputDirectory 'AudioRoutingTests.exe'
+& $compiler /nologo /target:exe /platform:x64 /codepage:65001 "/out:$audioTarget" "/r:$OutputDirectory\ScreenReplay.exe" (Join-Path $PSScriptRoot 'tests\AudioRoutingTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Audio routing test compilation failed' }
+& $audioTarget
+if ($LASTEXITCODE -ne 0) { throw 'Audio routing tests failed' }

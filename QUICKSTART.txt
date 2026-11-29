@@ -1,4 +1,4 @@
-屏幕回放 ScreenReplay 1.1.0
+屏幕回放 ScreenReplay 1.1.1
 
 1. 完整解压本压缩包，双击 ScreenReplay.exe。
 2. 首次启动联网下载并校验官方 OBS（约236MB）。发布包本身不包含OBS。
