@@ -30,6 +30,8 @@ public class LevelMeter : Control {
 }
 public class MainForm : Form {
     readonly CaptureEngine engine;
+    readonly CaptureHealth health;
+    readonly DesktopReference desktopReference;
     readonly bool selfTest,background;
     readonly SaveShortcutRegistration saveHotkey;
     readonly TextBox shortcutBox=new TextBox();
@@ -59,21 +61,23 @@ public class MainForm : Form {
         Text="屏幕回放";Font=new Font("Microsoft YaHei UI",10);BackColor=Color.FromArgb(243,247,249);ForeColor=Color.FromArgb(30,51,66);StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(920,790);MinimumSize=new Size(860,780);AutoScaleMode=AutoScaleMode.Dpi;
         if(File.Exists(Path.Combine(root,"app.ico")))Icon=new Icon(Path.Combine(root,"app.ico"));
         Build();
-        engine.Notice+=s=>UI(()=>{notice.Text=s;if(s.StartsWith("回放已保存")){saved.Text=s;tray.ShowBalloonTip(2500,"回放已保存",Path.GetFileName(engine.LastSaved),ToolTipIcon.Info);}});
+        engine.Notice+=s=>UI(()=>{notice.Text=s;if(s.StartsWith("画面自动恢复已限流"))tray.ShowBalloonTip(8000,"录制画面需要检查",s,ToolTipIcon.Warning);if(s.StartsWith("回放已保存")){saved.Text=s;tray.ShowBalloonTip(2500,"回放已保存",Path.GetFileName(engine.LastSaved),ToolTipIcon.Info);}});
         engine.Client.Disconnected+=s=>UI(()=>MarkDisconnected());
         engine.Client.Event+=OnEngineEvent;
         tray.Icon=Icon;tray.Text="屏幕回放 · 未启动回放";tray.Visible=true;tray.DoubleClick+=(s,e)=>Restore();
         var menu=new ContextMenuStrip();menu.Items.Add("显示控制面板",null,(s,e)=>Restore());menu.Items.Add("保存最近一段",null,async(s,e)=>await Run(()=>Save()));menu.Items.Add("打开录像目录",null,(s,e)=>OpenFolder());menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出",null,async(s,e)=>await Quit());tray.ContextMenuStrip=menu;
-        menu.Items.Insert(2,new ToolStripMenuItem("重新连接 / 启动 OBS",null,async(s,e)=>await Run(()=>ReconnectEngine())));
+        menu.Items.Insert(2,new ToolStripMenuItem("恢复画面 / 连接 OBS",null,async(s,e)=>await Run(()=>ReconnectEngine())));
         FormClosing+=(s,e)=>{if(e.CloseReason==CloseReason.WindowsShutDown){quitting=true;clock.Stop();tray.Visible=false;engine.Dispose();return;}if(!quitting){e.Cancel=true;Hide();tray.ShowBalloonTip(2000,"已收起到托盘","录制状态保持不变。右键托盘图标可退出。",ToolTipIcon.Info);}};
         Shown+=(s,e)=>BeginInitialize();
         clock.Interval=1000;clock.Tick+=async(s,e)=>await Tick();clock.Start();
         VisibleChanged+=async(s,e)=>{try{await engine.Client.SetMeters(Visible);}catch{if(!quitting)MarkDisconnected();}};
         saveHotkey=new SaveShortcutRegistration(Handle);
+        desktopReference=new DesktopReference(Handle);
+        health=new CaptureHealth(()=>engine.CaptureSample(),()=>desktopReference.Capture(engine.Options.Monitor),()=>engine.RecoverCapture(),engine.Say);
         pendingShortcut=new SaveShortcut(engine.Options.SaveKey,engine.Options.SaveModifiers);
         try{saveHotkey.Apply(pendingShortcut);}catch(Exception ex){hotkeyWarning=ex.Message;engine.Say(hotkeyWarning);}
         LoadPreferences();
-        FormClosed+=(s,e)=>{saveHotkey.Dispose();Native.UnregisterHotKey(Handle,100);};
+        FormClosed+=(s,e)=>{desktopReference.Dispose();saveHotkey.Dispose();Native.UnregisterHotKey(Handle,100);};
         if(!Native.RegisterHotKey(Handle,100,0x4000|2|1,(uint)Keys.F9))notice.Text="Ctrl+Alt+F9 被其他程序占用，可使用界面按钮启动/停止回放。";
     }
     public async void BeginInitialize() {
@@ -89,13 +93,14 @@ public class MainForm : Form {
             LoadChoices();disconnected=false;ready=true;state.Text="准备就绪";notice.Text="点击“启动即时回放”后开始缓存；保存按钮会保留最近一段。";
             if(engine.ReplayActive){engine.ReplayStarted=DateTime.MinValue;notice.Text="已连接现有回放，缓存继续保留。";}
             else if(engine.Options.AutoReplay&&!selfTest){await engine.StartReplay();notice.Text="已自动启动即时回放；保存快捷键："+pendingShortcut;}
+            engine.Say("画面健康监测已启用：每 10 秒对照桌面检查，正常静止画面不会触发恢复。");
             if(hotkeyWarning!=""){notice.Text=hotkeyWarning;tray.ShowBalloonTip(7000,"保存快捷键未启用",hotkeyWarning,ToolTipIcon.Warning);}
             else if(background&&engine.ReplayActive)tray.ShowBalloonTip(3000,"后台回放已启动","保存最近一段："+pendingShortcut,ToolTipIcon.Info);
         });
         if(selfTest){if(ready)await SelfTest();else{try{await engine.Shutdown();}catch{}quitting=true;tray.Visible=false;Close();}}
     }
-    void MarkDisconnected(){if(quitting||IsDisposed)return;resumeAfterReconnect|=engine.ReplayActive;disconnected=true;ready=false;engine.ReplayActive=false;engine.RecordActive=false;state.Text="OBS 未连接";buffer.Text="--:-- / "+TimeSpan.FromMinutes(engine.Options.Minutes).ToString(@"mm\:ss");notice.Text="点击“重新连接 / 启动 OBS”恢复；若 OBS 已退出，未保存的缓存无法恢复。";tray.Text="屏幕回放 · OBS 未连接";desktopMeter.Level=0;micMeter.Level=0;UpdateButtons();}
-    async Task ReconnectEngine(){if(ready&&!disconnected&&engine.Client.Connected)return;await engine.Client.SetMeters(Visible);await engine.Initialize();LoadChoices();disconnected=false;ready=true;if(engine.ReplayActive){engine.ReplayStarted=DateTime.MinValue;notice.Text="已重新连接原有 OBS，回放缓存继续保留。";}else if(resumeAfterReconnect||engine.Options.AutoReplay){await engine.StartReplay();notice.Text="OBS 已连接，即时回放已重新开始缓存。";}else notice.Text="OBS 已连接，可点击启动即时回放。";resumeAfterReconnect=false;UpdateButtons();}
+    void MarkDisconnected(){if(quitting||IsDisposed)return;resumeAfterReconnect|=engine.ReplayActive;disconnected=true;ready=false;engine.ReplayActive=false;engine.RecordActive=false;state.Text="OBS 未连接";buffer.Text="--:-- / "+TimeSpan.FromMinutes(engine.Options.Minutes).ToString(@"mm\:ss");notice.Text="点击“恢复画面 / 连接 OBS”恢复；若 OBS 已退出，未保存的缓存无法恢复。";tray.Text="屏幕回放 · OBS 未连接";desktopMeter.Level=0;micMeter.Level=0;UpdateButtons();}
+    async Task ReconnectEngine(){if(ready&&!disconnected&&engine.Client.Connected){health.Reset();await engine.RecoverCapture();engine.Say("屏幕采集已重建；回放缓存和声音继续运行，请查看后续保存画面。");return;}health.Reset();await engine.Client.SetMeters(Visible);await engine.Initialize();LoadChoices();disconnected=false;ready=true;if(engine.ReplayActive){engine.ReplayStarted=DateTime.MinValue;notice.Text="已重新连接原有 OBS，回放缓存继续保留。";}else if(resumeAfterReconnect||engine.Options.AutoReplay){await engine.StartReplay();notice.Text="OBS 已连接，即时回放已重新开始缓存。";}else notice.Text="OBS 已连接，可点击启动即时回放。";resumeAfterReconnect=false;UpdateButtons();}
     void LoadPreferences(){pendingShortcut=new SaveShortcut(engine.Options.SaveKey,engine.Options.SaveModifiers);shortcutBox.Text=pendingShortcut.ToString();shortcutHint.Text=saveHotkey.IsRegistered?saveHotkey.Current.ToString():"快捷键未启用";autoStart.Checked=StartupRegistration.IsEnabled(Application.ExecutablePath);autoReplay.Checked=engine.Options.AutoReplay;}
     void ApplyPreferences() {
         pendingShortcut.Validate();
@@ -124,7 +129,7 @@ public class MainForm : Form {
         buffer.SetBounds(30,133,380,56);buffer.Text="00:00 / 20:00";buffer.Font=new Font("Segoe UI",30,FontStyle.Regular);Controls.Add(buffer);
         details.SetBounds(34,194,820,42);details.Text="循环保留最近 20 分钟 · 尚未开始缓存";Controls.Add(details);
         StyleButton(replay,"启动即时回放",32,250,215,true);StyleButton(save,"保存最近一段",260,250,215);StyleButton(record,"开始持续录制",488,250,190);
-        StyleButton(reconnect,"重新连接 / 启动 OBS",691,250,194);reconnect.Font=new Font(Font.FontFamily,9);reconnect.Click+=async(s,e)=>await Run(()=>ReconnectEngine());
+        StyleButton(reconnect,"恢复画面 / 连接 OBS",691,250,194);reconnect.Font=new Font(Font.FontFamily,9);reconnect.Click+=async(s,e)=>await Run(()=>ReconnectEngine());
         LabelAt("Ctrl + Alt + F9",35,300,215,22,9);shortcutHint=LabelAt("Ctrl + Alt + F10",263,300,220,22,9);LabelAt("直接录制，手动结束",490,300,230,22,9);
         LabelAt("录制范围",32,350,100);Combo(monitor,145,346,380);LabelAt("回放时长",557,350,95);minutes.Minimum=1;minutes.Maximum=30;minutes.SetBounds(662,346,85,32);Controls.Add(minutes);LabelAt("分钟",756,350,60);
         LabelAt("画面",32,396,100);Combo(fps,145,391,130);fps.Items.AddRange(new object[]{"30 帧 / 秒","60 帧 / 秒"});Combo(quality,287,391,238);quality.Items.AddRange(new object[]{"省内存 · 6 Mbps","标准 · 8 Mbps","清晰 · 12 Mbps","高画质 · 20 Mbps"});
@@ -146,14 +151,14 @@ public class MainForm : Form {
         UpdateButtons();
     }
     void LoadChoices(){monitor.Items.Clear();monitor.Items.AddRange(engine.Monitors.ToArray());mic.Items.Clear();mic.Items.AddRange(engine.Microphones.ToArray());monitor.SelectedItem=engine.Monitors.FirstOrDefault(x=>x.Value==engine.Options.Monitor);mic.SelectedItem=engine.Microphones.FirstOrDefault(x=>x.Value==engine.Options.Mic);minutes.Value=Math.Max(1,Math.Min(30,engine.Options.Minutes));fps.SelectedIndex=engine.Options.Fps==60?1:0;quality.SelectedIndex=engine.Options.Bitrate>=20000?3:engine.Options.Bitrate>=12000?2:engine.Options.Bitrate>=8000?1:0;lowResource.Checked=engine.Options.LowResource;encoder.SelectedIndex=engine.Options.Encoder=="software"?2:engine.Options.Encoder=="nvenc"?1:0;desktopOn.Checked=engine.Options.Desktop;micOn.Checked=engine.Options.Microphone;folder.Text=engine.Options.Folder;desktopVolume.Value=(int)(engine.Options.DesktopVolume*100);micVolume.Value=(int)(engine.Options.MicVolume*100);}
-    void ReadChoices(){if(monitor.SelectedItem!=null)engine.Options.Monitor=((Choice)monitor.SelectedItem).Value;if(mic.SelectedItem!=null)engine.Options.Mic=((Choice)mic.SelectedItem).Value;engine.Options.Minutes=(int)minutes.Value;engine.Options.Fps=fps.SelectedIndex==1?60:30;engine.Options.Bitrate=quality.SelectedIndex==3?20000:quality.SelectedIndex==2?12000:quality.SelectedIndex==1?8000:6000;engine.Options.LowResource=lowResource.Checked;engine.Options.Encoder=encoder.SelectedIndex==2?"software":encoder.SelectedIndex==1?"nvenc":"auto";engine.Options.Folder=Path.GetFullPath(folder.Text.Trim());engine.Options.Desktop=desktopOn.Checked;engine.Options.Microphone=micOn.Checked;engine.Options.DesktopVolume=desktopVolume.Value/100.0;engine.Options.MicVolume=micVolume.Value/100.0;}
+    void ReadChoices(){health.Reset();if(monitor.SelectedItem!=null)engine.Options.Monitor=((Choice)monitor.SelectedItem).Value;if(mic.SelectedItem!=null)engine.Options.Mic=((Choice)mic.SelectedItem).Value;engine.Options.Minutes=(int)minutes.Value;engine.Options.Fps=fps.SelectedIndex==1?60:30;engine.Options.Bitrate=quality.SelectedIndex==3?20000:quality.SelectedIndex==2?12000:quality.SelectedIndex==1?8000:6000;engine.Options.LowResource=lowResource.Checked;engine.Options.Encoder=encoder.SelectedIndex==2?"software":encoder.SelectedIndex==1?"nvenc":"auto";engine.Options.Folder=Path.GetFullPath(folder.Text.Trim());engine.Options.Desktop=desktopOn.Checked;engine.Options.Microphone=micOn.Checked;engine.Options.DesktopVolume=desktopVolume.Value/100.0;engine.Options.MicVolume=micVolume.Value/100.0;}
     async Task ToggleReplay(){if(engine.ReplayActive){var answer=MessageBox.Show(this,"停止后，尚未保存的缓存会释放。是否先保存？","停止即时回放",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);if(answer==DialogResult.Cancel)return;if(answer==DialogResult.Yes)await Save();await engine.StopReplay();}else{ReadChoices();if(!engine.RecordActive)await engine.Configure();await engine.StartReplay();}}
     async Task Save(){notice.Text="正在保存回放，后台缓存继续运行…";string p=await engine.SaveReplay();saved.Text="最近保存："+p;notice.Text="保存完成。即时回放仍在继续。";}
-    async Task Run(Func<Task> work){if(busy)return;busy=true;UpdateButtons();try{await work();}catch(Exception ex){engine.Say("操作失败："+ex.Message);if(!selfTest){if(background&&!Visible)tray.ShowBalloonTip(7000,"屏幕回放需要处理",ex.Message,ToolTipIcon.Warning);else MessageBox.Show(this,ex.Message,"操作未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);}else File.WriteAllText(Path.Combine(engine.Data,"selftest-error.txt"),ex.ToString());}finally{busy=false;UpdateButtons();}}
-    void UpdateButtons(){bool ok=ready&&!busy&&!disconnected;preferences.Enabled=!busy;reconnect.Enabled=!busy&&(!ready||disconnected);replay.Enabled=ok;save.Enabled=ok&&engine.ReplayActive;record.Enabled=ok;apply.Enabled=ok&&!engine.ReplayActive&&!engine.RecordActive;replay.Text=engine.ReplayActive?"停止即时回放":"启动即时回放";record.Text=engine.RecordActive?"结束持续录制":"开始持续录制";foreach(Control c in new Control[]{monitor,mic,minutes,fps,quality,lowResource,encoder,folder,desktopOn,micOn,desktopVolume,micVolume})c.Enabled=ok&&!engine.ReplayActive&&!engine.RecordActive;}
+    async Task Run(Func<Task> work){if(busy)return;busy=true;UpdateButtons();try{while(polling)await Task.Delay(50);await work();}catch(Exception ex){engine.Say("操作失败："+ex.Message);if(!selfTest){if(background&&!Visible)tray.ShowBalloonTip(7000,"屏幕回放需要处理",ex.Message,ToolTipIcon.Warning);else MessageBox.Show(this,ex.Message,"操作未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);}else File.WriteAllText(Path.Combine(engine.Data,"selftest-error.txt"),ex.ToString());}finally{busy=false;UpdateButtons();}}
+    void UpdateButtons(){bool ok=ready&&!busy&&!disconnected;preferences.Enabled=!busy;reconnect.Enabled=!busy;replay.Enabled=ok;save.Enabled=ok&&engine.ReplayActive;record.Enabled=ok;apply.Enabled=ok&&!engine.ReplayActive&&!engine.RecordActive;replay.Text=engine.ReplayActive?"停止即时回放":"启动即时回放";record.Text=engine.RecordActive?"结束持续录制":"开始持续录制";foreach(Control c in new Control[]{monitor,mic,minutes,fps,quality,lowResource,encoder,folder,desktopOn,micOn,desktopVolume,micVolume})c.Enabled=ok&&!engine.ReplayActive&&!engine.RecordActive;}
     async Task Tick(){if(!ready||disconnected)return;int seconds=engine.ReplayActive?(engine.ReplayStarted==DateTime.MinValue?engine.Options.Minutes*60:(int)(DateTime.UtcNow-engine.ReplayStarted).TotalSeconds):0;seconds=Math.Max(0,Math.Min(engine.Options.Minutes*60,seconds));buffer.Text=TimeSpan.FromSeconds(seconds).ToString(@"mm\:ss")+" / "+TimeSpan.FromMinutes(engine.Options.Minutes).ToString(@"mm\:ss");double memory=(engine.Options.Bitrate+192)*engine.Options.Minutes*60.0/8/1000/1000;details.Text=(engine.Options.LowResource?"整屏 / 最高1080p · ":"整屏 / 原始分辨率 · ")+engine.Options.Fps+" 帧 / 秒 · "+(engine.Options.Bitrate/1000)+" Mbps · 满额回放约 "+memory.ToString("0.0")+" GB（另有 OBS 开销） · "+engine.EncoderLabel;if(engine.ReplayStarted==DateTime.MinValue&&engine.ReplayActive)details.Text+="（重连后时长为上限估计）";
         state.Text=engine.ReplayActive?(engine.RecordActive?"回放与持续录制中":"即时回放中"):(engine.RecordActive?"持续录制中":"准备就绪");tray.Text="屏幕回放 · "+state.Text;
-        if(++ticks%5==0&&!polling&&!busy){polling=true;try{await engine.RefreshStatus();UpdateButtons();}catch{MarkDisconnected();}finally{polling=false;}}
+        if(++ticks%5==0&&!polling&&!busy){polling=true;try{await engine.RefreshStatus();UpdateButtons();}catch{MarkDisconnected();}try{if(!disconnected&&(engine.ReplayActive||engine.RecordActive))await health.Check(DesktopReference.Now);else health.Reset();}finally{polling=false;}}
     }
     void OnEngineEvent(string name,Dictionary<string,object>d){if(name!="InputVolumeMeters"||!d.ContainsKey("inputs"))return;double desktop=0,microphone=0;foreach(var input in Json.List(d["inputs"])){var a=Json.Map(input);string n=Json.Str(a,"inputName");if(!a.ContainsKey("inputLevelsMul"))continue;double peak=0;foreach(var channel in Json.List(a["inputLevelsMul"])){var values=Json.List(channel);if(values.Length>1)peak=Math.Max(peak,Convert.ToDouble(values[1]));}if(n=="麦克风")microphone=Math.Max(microphone,peak);else if(n.StartsWith("电脑声音 "))desktop=Math.Max(desktop,peak);}desktopPeak=Math.Max(desktopPeak,desktop);micPeak=Math.Max(micPeak,microphone);if((DateTime.UtcNow-lastMeterPaint).TotalMilliseconds<100)return;lastMeterPaint=DateTime.UtcNow;UI(()=>{desktopMeter.Level=desktop;micMeter.Level=microphone;});}
     void UI(Action action){if(IsDisposed)return;try{if(InvokeRequired)BeginInvoke(action);else action();}catch(InvalidOperationException){}}
@@ -161,7 +166,7 @@ public class MainForm : Form {
     void OpenFolder(){Directory.CreateDirectory(engine.Options.Folder);Process.Start(new ProcessStartInfo(engine.Options.Folder){UseShellExecute=true});}
     async Task Quit(){if(busy)return;if(engine.ReplayActive){var answer=MessageBox.Show(this,"是否保存最近一段回放后退出？\n选择“否”会放弃尚未保存的缓存；已保存文件不会删除。","退出屏幕回放",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);if(answer==DialogResult.Cancel)return;if(answer==DialogResult.Yes){bool saveSucceeded=false;await Run(async()=>{await Save();saveSucceeded=true;});if(!saveSucceeded)return;}}
         await Run(async()=>{await engine.Shutdown();quitting=true;clock.Stop();tray.Visible=false;tray.Dispose();Native.UnregisterHotKey(Handle,100);engine.Dispose();Close();});}
-    protected override void WndProc(ref Message m){if(m.Msg==0x312&&ready&&!busy){int id=m.WParam.ToInt32();if(id==100)BeginInvoke(new Action(async()=>await Run(()=>ToggleReplay())));else if(saveHotkey!=null&&saveHotkey.Matches(id)&&!shortcutBox.Focused&&engine.ReplayActive)BeginInvoke(new Action(async()=>await Run(()=>Save())));}base.WndProc(ref m);}
+    protected override void WndProc(ref Message m){if(desktopReference!=null&&desktopReference.Message(m.Msg,m.WParam,m.LParam)&&health!=null)health.Reset();if(m.Msg==0x312&&ready&&!busy){int id=m.WParam.ToInt32();if(id==100)BeginInvoke(new Action(async()=>await Run(()=>ToggleReplay())));else if(saveHotkey!=null&&saveHotkey.Matches(id)&&!shortcutBox.Focused&&engine.ReplayActive)BeginInvoke(new Action(async()=>await Run(()=>Save())));}base.WndProc(ref m);}
     async Task SelfTest(){
         try {
             File.WriteAllText(Path.Combine(engine.Data,"selftest-error.txt"),"");

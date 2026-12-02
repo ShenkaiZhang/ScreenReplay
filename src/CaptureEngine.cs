@@ -171,6 +171,18 @@ public sealed class CaptureEngine : IDisposable {
             audioSignature=signature;
         }finally{audioLock.Release();}
     }
+    public async Task<byte[]> CaptureSample() {
+        var result=await Client.Call("GetSourceScreenshot",Json.Obj("sourceName",Display,"imageFormat","png","imageWidth",DesktopReference.Width,"imageHeight",DesktopReference.Height),4000);
+        return DesktopReference.Decode(Json.Str(result,"imageData"));
+    }
+    public async Task RecoverCapture() {
+        if(!DesktopReference.Bounds(Options.Monitor).HasValue)throw new IOException("所选显示器暂不可用，请连接后再恢复画面。");
+        var current=await Client.Call("GetInputSettings",Json.Obj("inputName",Display));
+        if(Json.Str(current,"inputKind")!="monitor_capture")throw new IOException("整屏画面不是显示器采集源，请检查 OBS 场景。");
+        // OBS monitor_capture duplicator_capture_update sets reset_wgc even for unchanged settings.
+        // Overlay only this source: keep scene item transforms, output encoders and audio intact.
+        await Client.Call("SetInputSettings",Json.Obj("inputName",Display,"inputSettings",Json.Obj("monitor_id",Options.Monitor,"method",2),"overlay",true));
+    }
     public async Task RefreshStatus() {var r=await Client.Call("GetReplayBufferStatus");ReplayActive=Json.Bool(r,"outputActive");var f=await Client.Call("GetRecordStatus");RecordActive=Json.Bool(f,"outputActive");await RefreshAudioRouting();}
     async Task StartOutput(string request){IOException failure;try{await Client.Call(request);return;}catch(IOException ex){failure=ex;}if(!Client.Connected||Options.Encoder!="auto"||encoderId=="obs_x264")throw failure;await RefreshStatus();if(ReplayActive||RecordActive)throw failure;Say("硬件编码启动失败，正在切换至 CPU 兼容编码…");await Shutdown();softwareFallback=true;encoderId=DesiredEncoder;await Initialize();await Client.Call(request);}
     public async Task StartReplay() {await RefreshStatus();if(ReplayActive)return;await StartOutput("StartReplayBuffer");for(int i=0;i<150;i++){await Task.Delay(100);var status=await Client.Call("GetReplayBufferStatus");if(Json.Bool(status,"outputActive")){ReplayStarted=DateTime.UtcNow;ReplayActive=true;Say("即时回放已启动（"+EncoderLabel+"）。");return;}}throw new TimeoutException("即时回放尚未完成启动，请检查录制引擎日志。");}
@@ -182,8 +194,19 @@ public sealed class CaptureEngine : IDisposable {
         for(int i=0;i<240;i++){await Task.Delay(500);string p="";try{p=Json.Str(await Client.Call("GetLastReplayBufferReplay"),"savedReplayPath");}catch{} if(p!=""&&p!=previous&&File.Exists(p)){LastSaved=p;return p;}}
         throw new TimeoutException("保存回放仍未完成。请勿退出，检查磁盘空间与引擎日志。");
     }
-    public async Task ToggleRecord() {await RefreshStatus();if(RecordActive){var r=await Client.Call("StopRecord",null,120000);RecordActive=false;LastSaved=Json.Str(r,"outputPath");Say("持续录像已保存："+LastSaved);}else{await StartOutput("StartRecord");RecordActive=true;Say("持续录制已启动。");}}
-    public async Task Shutdown() {if(!Client.Connected&&process!=null&&!process.HasExited)throw new IOException("OBS 仍在运行但未连接，请先重新连接，以便安全停止录制。");if(Client.Connected){await RefreshStatus();if(RecordActive)await ToggleRecord();if(ReplayActive)await StopReplay();}Client.Dispose();if(process!=null&&!process.HasExited){if(!Native.CloseOwnedWindows(process.Id))throw new IOException("无法定位本程序的 OBS 主窗口，请检查是否存在 OBS 崩溃提示。");for(int i=0;i<150&&!process.HasExited;i++)await Task.Delay(100);if(!process.HasExited)throw new IOException("OBS 未能正常退出，请检查其错误提示。录制已停止。");if(process.ExitCode!=0)Say("OBS 退出代码："+process.ExitCode);}}
+    public async Task StopRecording() {
+        // Shutdown must never toggle: OBS can complete a pending stop between status queries.
+        var status=await Client.Call("GetRecordStatus");
+        if(!Json.Bool(status,"outputActive")){RecordActive=false;return;}
+        var result=await Client.Call("StopRecord",null,120000);
+        for(int i=0;i<150;i++) {
+            await Task.Delay(100);status=await Client.Call("GetRecordStatus");
+            if(!Json.Bool(status,"outputActive")){RecordActive=false;LastSaved=Json.Str(result,"outputPath");Say("持续录像已保存："+LastSaved);return;}
+        }
+        throw new TimeoutException("持续录制尚未停止，请等待后重试。");
+    }
+    public async Task ToggleRecord() {await RefreshStatus();if(RecordActive)await StopRecording();else{await StartOutput("StartRecord");RecordActive=true;Say("持续录制已启动。");}}
+    public async Task Shutdown() {if(!Client.Connected&&process!=null&&!process.HasExited)throw new IOException("OBS 仍在运行但未连接，请先重新连接，以便安全停止录制。");if(Client.Connected){await RefreshStatus();await StopRecording();if(ReplayActive)await StopReplay();}Client.Dispose();if(process!=null&&!process.HasExited){if(!Native.CloseOwnedWindows(process.Id))throw new IOException("无法定位本程序的 OBS 主窗口，请检查是否存在 OBS 崩溃提示。");for(int i=0;i<150&&!process.HasExited;i++)await Task.Delay(100);if(!process.HasExited)throw new IOException("OBS 未能正常退出，请检查其错误提示。录制已停止。");if(process.ExitCode!=0)Say("OBS 退出代码："+process.ExitCode);}}
     public void Dispose(){Client.Dispose();}
 }
 }

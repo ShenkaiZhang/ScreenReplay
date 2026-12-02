@@ -12,3 +12,8 @@ $audioTarget = Join-Path $OutputDirectory 'AudioRoutingTests.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Audio routing test compilation failed' }
 & $audioTarget
 if ($LASTEXITCODE -ne 0) { throw 'Audio routing tests failed' }
+$captureTarget = Join-Path $OutputDirectory 'CaptureHealthTests.exe'
+& $compiler /nologo /target:exe /platform:x64 /codepage:65001 "/out:$captureTarget" "/r:$OutputDirectory\ScreenReplay.exe" /r:System.Core.dll (Join-Path $PSScriptRoot 'tests\CaptureHealthTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Capture health test compilation failed' }
+& $captureTarget
+if ($LASTEXITCODE -ne 0) { throw 'Capture health tests failed' }
