@@ -1,6 +1,6 @@
 ﻿param([string]$OutputDirectory=(Join-Path $PSScriptRoot 'dist'))
 $ErrorActionPreference='Stop'
-$version='1.1.2'
+$version='1.1.3'
 & (Join-Path $PSScriptRoot 'build.ps1')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

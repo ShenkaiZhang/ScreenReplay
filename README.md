@@ -6,7 +6,7 @@ Windows 桌面即时回放工具：把刚刚发生的事留下来。
 
 ## 下载与开始
 
-1. 在[本仓库 Releases](https://github.com/ShenkaiZhang/ScreenReplay/releases/latest) 下载 `ScreenReplay-1.1.2-win-x64.zip`，不要下载 GitHub 自动生成的 Source code 压缩包来运行。
+1. 在[本仓库 Releases](https://github.com/ShenkaiZhang/ScreenReplay/releases/latest) 下载 `ScreenReplay-1.1.3-win-x64.zip`，不要下载 GitHub 自动生成的 Source code 压缩包来运行。
 2. **完整解压**到一个固定文件夹，然后双击 `ScreenReplay.exe`。
 3. 首次启动自动从 OBS 官方 GitHub 下载约 236 MB 的录制引擎，并进行 SHA-256 校验。等待界面显示“准备就绪”。这一步需要联网，以后正常录制可离线使用。
 4. 确认显示器、麦克风及保存位置，点击“启动即时回放”。

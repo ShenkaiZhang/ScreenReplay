@@ -40,7 +40,7 @@ public static class EngineRuntime {
             progress("首次准备：从 OBS 官方下载约 236 MB，完成后可离线使用…");
             ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
             using(var client=new WebClient()){
-                client.Headers[HttpRequestHeader.UserAgent]="ScreenReplay/1.1.2";
+                client.Headers[HttpRequestHeader.UserAgent]="ScreenReplay/1.1.3";
                 int last=-1;client.DownloadProgressChanged+=(s,e)=>{if(e.ProgressPercentage!=last){last=e.ProgressPercentage;progress("正在下载官方 OBS："+last+"%（首次准备）");}};
                 await client.DownloadFileTaskAsync(new Uri(DownloadUrl),partial);
             }

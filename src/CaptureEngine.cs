@@ -125,6 +125,8 @@ public sealed class CaptureEngine : IDisposable {
     void WriteEncoderSettings(){var encoder=EncodingProfile.Settings(encoderId,Options.Bitrate,Options.LowResource);foreach(string name in new[]{"recordEncoder.json","streamEncoder.json"})Write(Path.Combine(Config,"basic","profiles","ScreenReplay",name),Json.Encode(encoder));}
     async Task EnsureInput(string name,string kind,Dictionary<string,object> settings) {
         var inputs=await Client.Call("GetInputList");if(!Json.List(inputs["inputs"]).Any(x=>Json.Str(Json.Map(x),"inputName")==name))await Client.Call("CreateInput",Json.Obj("sceneName",Scene,"inputName",name,"inputKind",kind,"inputSettings",settings,"sceneItemEnabled",true));
+        // The dedicated replay scene must capture the display even if an older session hid it.
+        if(name==Display){var item=await Client.Call("GetSceneItemId",Json.Obj("sceneName",Scene,"sourceName",name));await Client.Call("SetSceneItemEnabled",Json.Obj("sceneName",Scene,"sceneItemId",(int)Json.Num(item,"sceneItemId"),"sceneItemEnabled",true));}
     }
     async Task<List<Choice>> Choices(string input,string property) {
         var r=await Client.Call("GetInputPropertiesListPropertyItems",Json.Obj("inputName",input,"propertyName",property));
